@@ -15,11 +15,19 @@ let P,orbs,storms,parts,clouds,stars,islands,trail,floats,motes,score,combo,best
 let bgSpd=1,AC=null;function beep(f,d=.09,type='sine',g=.05){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),v=AC.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,AC.currentTime);v.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(v).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
 function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0};orbs=[];storms=[];parts=[];floats=[];trail=[];score=0;combo=0;bestCombo=0;timeLeft=60;dist=0;shake=0;flash=0;slowmo=0;
  if(!clouds){clouds=[];
- for(let i=0;i<6;i++)clouds.push({x:rnd(0,W),y:rnd(24,200),s:rnd(.26,.4),v:rnd(5,10),layer:0});
- for(let i=0;i<5;i++)clouds.push({x:rnd(0,W),y:rnd(70,330),s:rnd(.42,.6),v:rnd(12,20),layer:1});
- for(let i=0;i<5;i++)clouds.push({x:rnd(0,W),y:rnd(150,500),s:rnd(.6,.85),v:rnd(24,38),layer:2});
- for(let i=0;i<4;i++)clouds.push({x:rnd(0,W),y:rnd(H-260,H-110),s:rnd(.95,1.25),v:rnd(48,72),layer:3});
- for(let i=0;i<3;i++)clouds.push({x:rnd(0,W),y:rnd(H-130,H-30),s:rnd(1.35,1.7),v:rnd(85,120),layer:4});
+ // even spacing: each layer gets equal x-slots over a repeating span and
+ // shuffled y-lanes inside its band; identical speed per layer keeps the
+ // gaps from drifting into clumps over time
+ const CL=[{n:6,y:[36,196],s:[.26,.4],v:7.5},{n:5,y:[92,322],s:[.42,.6],v:16},
+  {n:5,y:[196,478],s:[.6,.85],v:31},{n:4,y:[H-264,H-164],s:[.85,1.1],v:60},
+  {n:3,y:[H-110,H-42],s:[1.2,1.5],v:102}];
+ CL.forEach((L,layer)=>{const span=W+460,slot=span/L.n;
+  const lanes=[...Array(L.n).keys()].sort(()=>Math.random()-.5);
+  for(let i=0;i<L.n;i++)clouds.push({
+   x:-230+slot*(i+.5)+rnd(-slot*.2,slot*.2),
+   y:L.y[0]+(lanes[i]+.5)/L.n*(L.y[1]-L.y[0])+rnd(-14,14),
+   s:rnd(L.s[0],L.s[1]),v:L.v,layer,span,band:L.y,sr:L.s,
+   wrapX:-(245*L.s[1]+30)})});
  stars=Array.from({length:210},()=>({x:rnd(0,W),y:Math.pow(Math.random(),1.35)*470,r:rnd(.5,1.9),ph:rnd(0,TAU),hue:Math.random()}));
  islands=[{x:170,y:468,s:.72,v:7,seed:1.3},{x:520,y:512,s:.95,v:9,seed:4.1},{x:930,y:540,s:.8,v:8,seed:2.6},{x:1190,y:492,s:.62,v:10,seed:5.4}];
  motes=Array.from({length:70},()=>({x:rnd(0,W),y:rnd(0,H),r:rnd(.9,2.6),v:rnd(9,30),ph:rnd(0,TAU),gold:Math.random()<.5}));
@@ -27,8 +35,17 @@ function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0};orbs=[];stor
 
  for(let i=0;i<7;i++)spawnOrb(520+i*165);for(let i=0;i<3;i++)spawnStorm(920+i*430);}
 function spawnOrb(px){orbs.push({x:px??W+rnd(40,240),y:rnd(115,H-115),r:18,ph:rnd(0,TAU),gold:Math.random()<.16})}
-function spawnStorm(px){let sx=px??W+rnd(80,320),sy=rnd(110,H-110);
- for(let k=0;k<10;k++){if(!storms.some(o=>Math.abs(o.x-sx)<300&&Math.abs(o.y-sy)<190))break;sy=rnd(110,H-110);if(px===undefined)sx=W+rnd(80,420)}
+function spawnStorm(px){
+ // fair spacing: queue behind the rightmost storm with a real horizontal
+ // gap, and pick the height farthest from nearby storms so there is
+ // always a clear lane to dodge through
+ let sx=px;
+ if(sx===undefined){const right=storms.reduce((m,o)=>Math.max(m,o.x),0);
+  sx=Math.max(W+rnd(140,320),right+rnd(400,560))}
+ let sy=rnd(120,H-120),best=-1;
+ for(let k=0;k<14;k++){const cy=rnd(120,H-120);
+  let d=1e9;for(const o of storms)if(Math.abs(o.x-sx)<760)d=Math.min(d,Math.abs(o.y-cy));
+  if(d>best){best=d;sy=cy}}
  storms.push({x:sx,y:sy,r:rnd(36,54),ph:rnd(0,TAU),near:false,bolt:rnd(0,1)})}
 function burst(px,py,col,n=18,sp=270){for(let i=0;i<n;i++){const a=rnd(0,TAU),s=rnd(40,sp);
  parts.push({x:px,y:py,vx:Math.cos(a)*s,vy:Math.sin(a)*s-50,l:rnd(.35,.9),ml:.9,r:rnd(2,6),col,kind:i%4===0?'star':(i%3===0?'spark':'dot'),rot:rnd(0,TAU)})}}
@@ -47,7 +64,14 @@ cv.addEventListener('pointermove',ptr);addEventListener('pointerup',()=>pointer.
 reset();
 function update(dt){t+=dt;if(frozen)return;const spd=state==='play'?1:.45;
  bgSpd+=( (state==='play'?2.1:1)-bgSpd)*Math.min(1,dt*1.6);
- for(const c of clouds){c.x-=c.v*dt*bgSpd;const hw=245*c.s+24;if(c.x<-hw){c.x=W+hw;c.y=[rnd(24,200),rnd(70,330),rnd(150,500),rnd(H-260,H-110),rnd(H-130,H-30)][c.layer]}}
+ for(const c of clouds){c.x-=c.v*dt*bgSpd;
+  if(c.x<c.wrapX){c.x+=c.span; // re-enter exactly one cycle behind: gaps preserved
+   // new height far from same-layer neighbours, fresh size/flip
+   let by=rnd(c.band[0],c.band[1]),bd=-1;
+   for(let k=0;k<10;k++){const cy=rnd(c.band[0],c.band[1]);let d=1e9;
+    for(const o of clouds)if(o!==c&&o.layer===c.layer)d=Math.min(d,Math.abs(o.y-cy));
+    if(d>bd){bd=d;by=cy}}
+   c.y=by;c.s=rnd(c.sr[0],c.sr[1]);c.flip=Math.random()<.5?-1:1;c.sy=rnd(.82,1.05)}}
  for(const s of stars){s.x-=dt*6*spd;if(s.x<-4){s.x=W+4;s.y=Math.pow(Math.random(),1.6)*360}}
  for(const i of islands){i.x-=i.v*dt*bgSpd*1.14;if(i.x<-380){i.x=W+rnd(200,700);i.y=rnd(450,570)}}
  for(const m of motes){m.x-=m.v*dt*bgSpd;m.y+=Math.sin(t*1.4+m.ph)*12*dt-4*dt;if(m.x<-8){m.x=W+8;m.y=rnd(0,H)}if(m.y<-8)m.y=H+8}
