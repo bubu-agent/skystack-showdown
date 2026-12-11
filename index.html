@@ -12,9 +12,9 @@ const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1280,H=720;
 const TAU=Math.PI*2, clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), rnd=(a,b)=>a+Math.random()*(b-a);
 let state='title',frozen=false,t=0,last=performance.now(),keys={},pointer={down:false,y:H/2};
 let P,orbs,storms,parts,clouds,stars,islands,trail,floats,motes,score,combo,bestCombo,timeLeft,dist,shake,flash,slowmo,initials='',board=JSON.parse(localStorage.getItem('skystack-board')||'[]');
-let AC=null;function beep(f,d=.09,type='sine',g=.05){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),v=AC.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,AC.currentTime);v.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(v).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+let bgSpd=1,AC=null;function beep(f,d=.09,type='sine',g=.05){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),v=AC.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,AC.currentTime);v.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(v).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
 function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0};orbs=[];storms=[];parts=[];floats=[];trail=[];score=0;combo=0;bestCombo=0;timeLeft=60;dist=0;shake=0;flash=0;slowmo=0;
- clouds=[];
+ if(!clouds){clouds=[];
  for(let i=0;i<6;i++)clouds.push({x:rnd(0,W),y:rnd(24,200),s:rnd(.26,.4),v:rnd(5,10),layer:0});
  for(let i=0;i<5;i++)clouds.push({x:rnd(0,W),y:rnd(70,330),s:rnd(.42,.6),v:rnd(12,20),layer:1});
  for(let i=0;i<5;i++)clouds.push({x:rnd(0,W),y:rnd(150,500),s:rnd(.6,.85),v:rnd(24,38),layer:2});
@@ -23,9 +23,13 @@ function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0};orbs=[];stor
  stars=Array.from({length:210},()=>({x:rnd(0,W),y:Math.pow(Math.random(),1.35)*470,r:rnd(.5,1.9),ph:rnd(0,TAU),hue:Math.random()}));
  islands=[{x:170,y:468,s:.72,v:7,seed:1.3},{x:520,y:512,s:.95,v:9,seed:4.1},{x:930,y:540,s:.8,v:8,seed:2.6},{x:1190,y:492,s:.62,v:10,seed:5.4}];
  motes=Array.from({length:70},()=>({x:rnd(0,W),y:rnd(0,H),r:rnd(.9,2.6),v:rnd(9,30),ph:rnd(0,TAU),gold:Math.random()<.5}));
+ for(const c of clouds){c.ph=rnd(0,TAU);c.flip=Math.random()<.5?-1:1;c.sy=rnd(.82,1.05)}}
+
  for(let i=0;i<7;i++)spawnOrb(520+i*165);for(let i=0;i<3;i++)spawnStorm(920+i*430);}
 function spawnOrb(px){orbs.push({x:px??W+rnd(40,240),y:rnd(115,H-115),r:18,ph:rnd(0,TAU),gold:Math.random()<.16})}
-function spawnStorm(px){storms.push({x:px??W+rnd(80,320),y:rnd(110,H-110),r:rnd(36,54),ph:rnd(0,TAU),near:false,bolt:rnd(0,1)})}
+function spawnStorm(px){let sx=px??W+rnd(80,320),sy=rnd(110,H-110);
+ for(let k=0;k<10;k++){if(!storms.some(o=>Math.abs(o.x-sx)<300&&Math.abs(o.y-sy)<190))break;sy=rnd(110,H-110);if(px===undefined)sx=W+rnd(80,420)}
+ storms.push({x:sx,y:sy,r:rnd(36,54),ph:rnd(0,TAU),near:false,bolt:rnd(0,1)})}
 function burst(px,py,col,n=18,sp=270){for(let i=0;i<n;i++){const a=rnd(0,TAU),s=rnd(40,sp);
  parts.push({x:px,y:py,vx:Math.cos(a)*s,vy:Math.sin(a)*s-50,l:rnd(.35,.9),ml:.9,r:rnd(2,6),col,kind:i%4===0?'star':(i%3===0?'spark':'dot'),rot:rnd(0,TAU)})}}
 function addFloat(px,py,txt,col='#fff',big=false){floats.push({x:px,y:py,txt,col,l:1,big})}
@@ -42,10 +46,11 @@ cv.addEventListener('pointerdown',e=>{ptr(e);pointer.down=true;if(state==='title
 cv.addEventListener('pointermove',ptr);addEventListener('pointerup',()=>pointer.down=false);
 reset();
 function update(dt){t+=dt;if(frozen)return;const spd=state==='play'?1:.45;
- for(const c of clouds){c.x-=c.v*dt*(state==='play'?2.1:1);if(c.x<-460){c.x=W+460;c.y=[rnd(24,200),rnd(70,330),rnd(150,500),rnd(H-260,H-110),rnd(H-130,H-30)][c.layer]}}
+ bgSpd+=( (state==='play'?2.1:1)-bgSpd)*Math.min(1,dt*1.6);
+ for(const c of clouds){c.x-=c.v*dt*bgSpd;const hw=245*c.s+24;if(c.x<-hw){c.x=W+hw;c.y=[rnd(24,200),rnd(70,330),rnd(150,500),rnd(H-260,H-110),rnd(H-130,H-30)][c.layer]}}
  for(const s of stars){s.x-=dt*6*spd;if(s.x<-4){s.x=W+4;s.y=Math.pow(Math.random(),1.6)*360}}
- for(const i of islands){i.x-=i.v*dt*(state==='play'?2.4:1);if(i.x<-380){i.x=W+rnd(200,700);i.y=rnd(450,570)}}
- for(const m of motes){m.x-=m.v*dt*(state==='play'?2:1);m.y+=Math.sin(t*1.4+m.ph)*12*dt-4*dt;if(m.x<-8){m.x=W+8;m.y=rnd(0,H)}if(m.y<-8)m.y=H+8}
+ for(const i of islands){i.x-=i.v*dt*bgSpd*1.14;if(i.x<-380){i.x=W+rnd(200,700);i.y=rnd(450,570)}}
+ for(const m of motes){m.x-=m.v*dt*bgSpd;m.y+=Math.sin(t*1.4+m.ph)*12*dt-4*dt;if(m.x<-8){m.x=W+8;m.y=rnd(0,H)}if(m.y<-8)m.y=H+8}
  parts=parts.filter(p=>(p.l-=dt)>0);for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=330*dt;p.vx*=.985;p.rot+=dt*7}
  floats=floats.filter(f=>(f.l-=dt*.75)>0);for(const f of floats)f.y-=58*dt;
  trail=trail.filter(p=>(p.l-=dt*2.4)>0);
@@ -204,9 +209,9 @@ function cloud(c){
  const pal=[['rgba(255,228,246,.34)','rgba(190,170,255,.18)'],
         ['rgba(255,236,243,.52)','rgba(215,175,238,.36)'],
         ['rgba(255,240,240,.68)','rgba(232,170,222,.5)'],
-        ['rgba(255,244,236,.86)','rgba(240,175,205,.66)'],
-        ['rgba(255,248,240,.96)','rgba(244,182,208,.82)']][c.layer];
- x.save();x.translate(c.x,c.y);x.scale(c.s,c.s);
+        ['rgba(255,244,236,.72)','rgba(240,175,205,.5)'],
+        ['rgba(255,248,240,.58)','rgba(244,182,208,.4)']][c.layer];
+ x.save();x.translate(c.x,c.y+Math.sin(t*.45+(c.ph||0))*3.5);x.scale(c.s*(c.flip||1),c.s*(c.sy||1));
  x.fillStyle=lg(0,-56,0,58,[[0,pal[0]],[.55,pal[0]],[1,pal[1]]]);
  x.beginPath();for(const[a,b,r]of PUFFS){x.moveTo(a+r,b);x.arc(a,b,r,0,TAU)}x.fill();
  // sunset rim light on top puffs + cool shadow belly
@@ -517,9 +522,9 @@ function draw(){
  for(let i=0;i<12;i++){const yy=(i*83+t*70)%H,xx=W-((t*(state==='play'?980:420)+i*197)%(W+360));
   x.strokeStyle=`rgba(255,255,255,${.06+(i%3)*.045})`;x.lineWidth=2;
   x.beginPath();x.moveTo(xx,yy);x.lineTo(xx+70+(i%4)*26,yy);x.stroke()}
+ for(const c of clouds)if(c.layer===3)cloud(c);
  for(const o of orbs)drawOrb(o);
  for(const s of storms)drawStorm(s);
- for(const c of clouds)if(c.layer===3)cloud(c);
  for(const c of clouds)if(c.layer===4)cloud(c);
  drawTrail();
  drawSurfer();
