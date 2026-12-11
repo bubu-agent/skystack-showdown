@@ -11,9 +11,9 @@ canvas{width:min(1280px,100vw);height:min(720px,100vh);border-radius:18px;box-sh
 const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1280,H=720;
 const TAU=Math.PI*2, clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), rnd=(a,b)=>a+Math.random()*(b-a);
 let state='title',frozen=false,t=0,last=performance.now(),keys={},pointer={down:false,y:H/2};
-let P,orbs,storms,parts,clouds,stars,islands,trail,floats,motes,score,combo,bestCombo,timeLeft,dist,shake,flash,slowmo,initials='',board=JSON.parse(localStorage.getItem('skystack-board')||'[]');
+let P,orbs,storms,parts,clouds,stars,islands,trail,floats,motes,score,combo,bestCombo,timeLeft,dist,shake,flash,slowmo,initials='',board=(()=>{try{return JSON.parse(localStorage.getItem('skystack-board')||'[]')}catch(e){return[]}})();
 let bgSpd=1,AC=null;function beep(f,d=.09,type='sine',g=.05){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),v=AC.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,AC.currentTime);v.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(v).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
-function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0};orbs=[];storms=[];parts=[];floats=[];trail=[];score=0;combo=0;bestCombo=0;timeLeft=60;dist=0;shake=0;flash=0;slowmo=0;
+function reset(){P={x:252,y:H/2,vy:0,r:27,tilt:0,shield:0,squash:0,invuln:0};orbs=[];storms=[];parts=[];floats=[];trail=[];score=0;combo=0;bestCombo=0;timeLeft=60;dist=0;shake=0;flash=0;slowmo=0;
  if(!clouds){clouds=[];
  // even spacing: each layer gets equal x-slots over a repeating span and
  // shuffled y-lanes inside its band; identical speed per layer keeps the
@@ -46,7 +46,21 @@ function spawnStorm(px){
  for(let k=0;k<14;k++){const cy=rnd(120,H-120);
   let d=1e9;for(const o of storms)if(Math.abs(o.x-sx)<760)d=Math.min(d,Math.abs(o.y-cy));
   if(d>best){best=d;sy=cy}}
- storms.push({x:sx,y:sy,r:rnd(36,54),ph:rnd(0,TAU),near:false,bolt:rnd(0,1)})}
+ storms.push({x:sx,y:sy,r:rnd(36,54),ph:rnd(0,TAU),near:false,bolt:rnd(0,1),minGap:1e9})}
+/* Scoring hitboxes follow the drawn surfer (scale 1.28): head centre is
+   ~54px above P, board ~52px below. The old single circle (r=27 at P)
+   meant an orb dead-centre on the face (54px away) never counted. */
+function orbTouch(o){const oy=o.y+Math.sin(o.ph)*7; // drawn bob, was ignored
+ for(const[dx,dy,pr]of[[0,-54,32],[0,-4,29],[0,28,26]]) // head, torso, legs
+  if(Math.hypot(o.x-(P.x+dx),oy-(P.y+dy))<o.r+pr+6)return true;
+ const bx=clamp(o.x,P.x-68,P.x+76); // hoverboard deck segment
+ return Math.hypot(o.x-bx,oy-(P.y+52))<o.r+20}
+/* Signed gap to the storm hitbox (head/torso, forgiving vs the drawn
+   puffs): <0 is a hit, 0..46 at closest approach is a near miss. */
+function stormGap(s){const sy=s.y+Math.sin(s.ph)*4;let g=1e9;
+ for(const[dx,dy,pr]of[[0,-54,32],[0,-4,29],[0,28,26]]) // head, torso, legs
+  g=Math.min(g,Math.hypot(s.x-(P.x+dx),sy-(P.y+dy))-(s.r+pr-18));
+ return g}
 function burst(px,py,col,n=18,sp=270){for(let i=0;i<n;i++){const a=rnd(0,TAU),s=rnd(40,sp);
  parts.push({x:px,y:py,vx:Math.cos(a)*s,vy:Math.sin(a)*s-50,l:rnd(.35,.9),ml:.9,r:rnd(2,6),col,kind:i%4===0?'star':(i%3===0?'spark':'dot'),rot:rnd(0,TAU)})}}
 function addFloat(px,py,txt,col='#fff',big=false){floats.push({x:px,y:py,txt,col,l:1,big})}
@@ -62,7 +76,7 @@ function ptr(e){const r=cv.getBoundingClientRect();pointer.y=(e.clientY-r.top)/r
 cv.addEventListener('pointerdown',e=>{ptr(e);pointer.down=true;if(state==='title')start();else if(state==='over')saveScore()});
 cv.addEventListener('pointermove',ptr);addEventListener('pointerup',()=>pointer.down=false);
 reset();
-function update(dt){t+=dt;if(frozen)return;const spd=state==='play'?1:.45;
+function updateOnce(dt){t+=dt;if(frozen)return;const spd=state==='play'?1:.45;
  bgSpd+=( (state==='play'?2.1:1)-bgSpd)*Math.min(1,dt*1.6);
  for(const c of clouds){c.x-=c.v*dt*bgSpd;
   if(c.x<c.wrapX){c.x+=c.span; // re-enter exactly one cycle behind: gaps preserved
@@ -80,30 +94,37 @@ function update(dt){t+=dt;if(frozen)return;const spd=state==='play'?1:.45;
  trail=trail.filter(p=>(p.l-=dt*2.4)>0);
  if(state!=='play')return;
  if(slowmo>0){slowmo-=dt;dt*=.35}
- timeLeft-=dt;dist+=dt*(9+Math.min(7,dist/90));const speed=430+Math.min(330,dist*2.1);
+ timeLeft-=dt;if(timeLeft<=0){timeLeft=0;finish();return}dist+=dt*(9+Math.min(7,dist/90));const speed=430+Math.min(330,dist*2.1);
  const up=keys.ArrowUp||keys.KeyW||keys.Space,dn=keys.ArrowDown||keys.KeyS;
  if(up)P.vy-=2100*dt;if(dn)P.vy+=2100*dt;
  if(pointer.down)P.vy+=clamp((pointer.y-P.y)*14,-2400,2400)*dt;
  P.vy*=Math.pow(.12,dt);P.y+=P.vy*dt;P.tilt=clamp(P.vy/1050,-.5,.5);
  P.squash+= (clamp(Math.abs(P.vy)/2600,0,.16)-P.squash)*Math.min(1,dt*10);
  if(P.y<70){P.y=70;P.vy=Math.abs(P.vy)*.35;P.squash=.22}if(P.y>H-70){P.y=H-70;P.vy=-Math.abs(P.vy)*.35;P.squash=.22}
+ P.invuln=Math.max(0,(P.invuln||0)-dt);
  trail.unshift({x:P.x-52,y:P.y+34+Math.sin(t*9)*3,l:1});if(trail.length>26)trail.pop();
  if(Math.random()<.85)parts.push({x:P.x-56,y:P.y+30+rnd(-4,8),vx:rnd(-300,-180),vy:rnd(-20,60),l:rnd(.25,.6),ml:.6,r:rnd(1.6,4.4),col:Math.random()<.3?'#ffd9a0':'#8fe8ff',kind:'dot',rot:0});
- for(const o of orbs){o.x-=speed*dt;o.ph+=dt*4;
-  if(Math.hypot(o.x-P.x,o.y-P.y)<o.r+P.r+8){const ox=o.x,oy=o.y;o.x=-999;combo++;bestCombo=Math.max(bestCombo,combo);
+ for(const o of[...orbs]){o.x-=speed*dt;o.ph+=dt*4;
+  if(!o.got&&orbTouch(o)){o.got=true;const ox=o.x,oy=o.y+Math.sin(o.ph)*7;o.x=-999;combo++;bestCombo=Math.max(bestCombo,combo);
    const pts=(o.gold?250:100)+combo*10;score+=pts;burst(ox,oy,o.gold?'#ffd34d':'#54e0ff',o.gold?34:22);
    burst(ox,oy,'#ffffff',8,170);
    addFloat(P.x+34,P.y-48,'+'+pts+(combo>2?'  x'+combo:''),o.gold?'#ffd34d':'#bff3ff');beep(o.gold?1180:760+combo*28,.1,'sine',.06);
-   if(combo>0&&combo%9===0){timeLeft+=3;flash=.4;shake=Math.max(shake,5);addFloat(W/2,168,'SKY NINE! +3s','#ffd34d',true);burst(W/2,190,'#ffd34d',36,380);beep(1320,.22,'triangle',.08)}spawnOrb()}}
+   if(combo>0&&combo%9===0){timeLeft=Math.min(60,timeLeft+3);flash=.4;shake=Math.max(shake,5);addFloat(W/2,168,'SKY NINE! +3s','#ffd34d',true);burst(W/2,190,'#ffd34d',36,380);beep(1320,.22,'triangle',.08)}spawnOrb()}}
  orbs=orbs.filter(o=>o.x>-90);while(orbs.length<7)spawnOrb();
- for(const s of storms){s.x-=speed*1.04*dt;s.ph+=dt*3;s.bolt-=dt;if(s.bolt<0)s.bolt=rnd(.4,1.6);s.y+=Math.sin(s.ph)*22*dt;const d=Math.hypot(s.x-P.x,s.y-P.y);
-  if(!s.near&&d<s.r+P.r+46&&d>=s.r+P.r){s.near=true;score+=75;addFloat(P.x+26,P.y-62,'NEAR MISS +75','#ffb3ff');beep(980,.08,'square',.03)}
-  if(d<s.r+P.r-8){if(P.shield>0){P.shield=0;s.x=-999;burst(P.x,P.y,'#a8ffd8',34);addFloat(P.x,P.y-66,'SHIELD SAVED YOU','#a8ffd8')}
-   else{combo=0;score=Math.max(0,score-300);timeLeft-=4;shake=17;slowmo=.28;s.x=-999;burst(P.x,P.y,'#ff5d73',38,360);burst(P.x,P.y,'#ffd34d',16,300);addFloat(P.x,P.y-70,'STORM HIT  -4s','#ff8fa0');beep(140,.3,'sawtooth',.08)}spawnStorm()}}
+ for(const s of[...storms]){s.x-=speed*1.04*dt;s.ph+=dt*3;s.bolt-=dt;if(s.bolt<0)s.bolt=rnd(.4,1.6);s.y+=Math.sin(s.ph)*22*dt;
+  const gap=stormGap(s);if(s.x>P.x-160)s.minGap=Math.min(s.minGap??1e9,gap);
+  if(gap<0&&P.invuln>0)s.noNear=true; // ghosted through while invulnerable
+  if(gap<0&&P.invuln<=0){P.invuln=.9;s.near=true;
+   if(P.shield>0){P.shield=0;s.x=-999;burst(P.x,P.y,'#a8ffd8',34);addFloat(P.x,P.y-66,'SHIELD SAVED YOU','#a8ffd8')}
+   else{combo=0;score=Math.max(0,score-300);timeLeft-=4;shake=17;slowmo=.28;s.x=-999;burst(P.x,P.y,'#ff5d73',38,360);burst(P.x,P.y,'#ffd34d',16,300);addFloat(P.x,P.y-70,'STORM HIT  -4s','#ff8fa0');beep(140,.3,'sawtooth',.08)}spawnStorm()}
+  else if(!s.near&&s.x<P.x-90){s.near=true; // paid only once safely past
+   if(!s.noNear&&(s.minGap??1e9)<46){score+=75;addFloat(P.x+26,P.y-62,'NEAR MISS +75','#ffb3ff');beep(980,.08,'square',.03)}}}
  storms=storms.filter(s=>s.x>-140);while(storms.length<3+Math.min(3,dist/160))spawnStorm();
  if(combo>=6&&P.shield===0&&Math.random()<dt*.25){P.shield=1;addFloat(P.x,P.y-76,'SHIELD UP','#a8ffd8')}
  score+=dt*12;shake=Math.max(0,shake-64*dt);flash=Math.max(0,flash-dt);
  if(timeLeft<=0){timeLeft=0;finish()}}
+function update(dt){if(state!=='play'||frozen){updateOnce(dt);return}
+ const n=Math.max(1,Math.ceil(dt/(1/60)));for(let i=0;i<n;i++)updateOnce(dt/n)}
 /* ---------- drawing helpers ---------- */
 function rr(a,b,w,h,r){x.beginPath();x.roundRect(a,b,w,h,r)}
 function lg(x0,y0,x1,y1,stops){const g=x.createLinearGradient(x0,y0,x1,y1);for(const[o,c]of stops)g.addColorStop(o,c);return g}
@@ -305,6 +326,7 @@ function drawTrail(){
   x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke()}}
 function drawSurfer(){
  x.save();x.translate(P.x,P.y);x.rotate(P.tilt);
+ if(P.invuln>0)x.globalAlpha=.62+.3*Math.sin(t*28);
  const sq=P.squash;x.scale(1.28*(1+sq*.7),1.28*(1-sq));
  const bob=Math.sin(t*7)*2.4, wav=Math.sin(t*11)*5, wav2=Math.cos(t*9)*7;
  const wave=Math.sin(t*8)*.14;
@@ -518,7 +540,7 @@ function drawHUD(){
  // combo pips (9 = SKY NINE)
  const cx0=232,cy=52;
  x.font='800 13px system-ui';x.fillStyle='#ffe9a8';x.fillText('COMBO x'+combo,cx0-2,cy-14);
- for(let i=0;i<9;i++){const px=cx0+(i%5)*26,py=cy+Math.floor(i/5)*26,on=i<(combo%9===0&&combo>0?9:combo%9);
+ for(let i=0;i<9;i++){const px=cx0+(i%5)*26,py=cy+Math.floor(i/5)*26,on=i<combo%9;
   x.fillStyle=on?rg(px-2,py-2,11,[[0,'#fff3b0'],[1,'#ffae1a']]):'rgba(255,255,255,.2)';
   x.beginPath();x.arc(px,py,on?9.5:7.5,0,TAU);x.fill();
   if(on){x.strokeStyle='rgba(255,255,255,.85)';x.lineWidth=1.6;x.stroke()}}
